@@ -1,7 +1,7 @@
 //! Terrazzo Panel plugin SDK (Rust).
 //!
 //! The bindings are generated from `wit/panel-plugin.wit` at compile time, so
-//! `DisplayBlock` / `BadgeStatus` here are **the contract types**, not copies.
+//! `Node` / `Ui` / `BadgeStatus` here are **the contract types**, not copies.
 //! A plugin only implements [`Plugin`] and calls [`export_plugin!`].
 //!
 //! ```ignore
