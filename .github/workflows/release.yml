@@ -1,0 +1,96 @@
+name: release
+
+# A tag IS the release: fmt / clippy / tests gate the GitHub Release.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-preview.[0-9]+"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: fmt
+        run: cargo fmt --all -- --check
+
+      - name: clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: tests
+        run: cargo test --locked
+
+      - name: bindings build for a wasm plugin target
+        run: cargo build --locked --target wasm32-unknown-unknown
+
+  release:
+    name: publish release
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: package sources
+        run: |
+          set -eu
+          OUT="panel-sdk-${GITHUB_REF_NAME}"
+          mkdir -p "dist/$OUT"
+          cp -r src wit templates Cargo.toml Cargo.lock README.md LICENSE "dist/$OUT/" 2>/dev/null \
+            || cp -r src wit templates Cargo.toml Cargo.lock README.md "dist/$OUT/"
+          tar -C dist -czf "dist/$OUT.tar.gz" "$OUT"
+          ( cd dist && sha256sum "$OUT.tar.gz" > "$OUT.tar.gz.sha256" )
+
+      - name: notes (previous tag -> tag) + release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          PRERELEASE=false
+          case "$GITHUB_REF_NAME" in
+            *-preview.*) PRERELEASE=true ;;
+          esac
+
+          PREV="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
+
+          if [ -n "$PREV" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$GITHUB_REF_NAME" -f previous_tag_name="$PREV" > notes.json
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+              -f tag_name="$GITHUB_REF_NAME" > notes.json
+          fi
+
+          { echo "## $GITHUB_REF_NAME"; echo ""; jq -r .body notes.json; } > notes.md
+
+          args=( "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256
+                 --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag )
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=( --prerelease )
+          fi
+          gh release create "${args[@]}"
