@@ -100,7 +100,7 @@ jobs:
             fi
           } > notes.md
 
-          args=( "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256
+          args=( "$GITHUB_REF_NAME" dist/*
                  --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag )
           if [ "$PRERELEASE" = "true" ]; then
             args+=( --prerelease )
