@@ -5,13 +5,18 @@
 //! A plugin only implements [`Plugin`] and calls [`export_plugin!`].
 //!
 //! ```ignore
-//! use panel_sdk::{DisplayBlock, Plugin};
+//! use panel_sdk::{Align, BadgeStatus, Plugin, Ui, UiBuilder};
 //!
+//! #[derive(Default)]
 //! struct MyPlugin;
 //!
 //! impl Plugin for MyPlugin {
-//!     fn fetch(&self) -> Vec<DisplayBlock> {
-//!         vec![DisplayBlock::Text("Hello from plugin".into())]
+//!     fn render(&self) -> Ui {
+//!         let mut ui = UiBuilder::new();
+//!         let title = ui.text("Hello from plugin");
+//!         let badge = ui.badge(BadgeStatus::Ok, "live");
+//!         let header = ui.row(&[title, badge], 8, Align::Center);
+//!         ui.finish(header)
 //!     }
 //! }
 //!
@@ -31,7 +36,9 @@ wit_bindgen::generate!({
     default_bindings_module: "panel_sdk",
 });
 
-pub use terrazzo_works::plugin::types::{BadgeStatus, BadgeView, DisplayBlock};
+pub use terrazzo_works::plugin::types::{
+    Align, BadgeStatus, BadgeView, GridLayout, Layout, Node, Ui,
+};
 
 /// Host capabilities, i.e. the only way a plugin may touch the outside world.
 pub mod host_functions {
@@ -67,10 +74,84 @@ pub mod host_functions {
     }
 }
 
+/// Builds a plugin's UI tree.
+///
+/// The contract stores a flat arena with index-based children, so hand-writing
+/// offsets is error-prone; push nodes bottom-up and hand the root to
+/// [`UiBuilder::finish`].
+#[derive(Default)]
+pub struct UiBuilder {
+    nodes: Vec<Node>,
+}
+
+impl UiBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn text(&mut self, value: impl Into<String>) -> u32 {
+        self.push(Node::Text(value.into()))
+    }
+
+    pub fn list(&mut self, items: Vec<String>) -> u32 {
+        self.push(Node::List(items))
+    }
+
+    pub fn badge(&mut self, status: BadgeStatus, text: impl Into<String>) -> u32 {
+        self.push(Node::Badge(BadgeView {
+            status,
+            text: text.into(),
+        }))
+    }
+
+    pub fn divider(&mut self) -> u32 {
+        self.push(Node::Divider)
+    }
+
+    pub fn row(&mut self, children: &[u32], gap: u16, align: Align) -> u32 {
+        self.push(Node::Row(Layout {
+            children: children.to_vec(),
+            gap,
+            align,
+        }))
+    }
+
+    pub fn column(&mut self, children: &[u32], gap: u16, align: Align) -> u32 {
+        self.push(Node::Column(Layout {
+            children: children.to_vec(),
+            gap,
+            align,
+        }))
+    }
+
+    pub fn grid(&mut self, children: &[u32], gap: u16, columns: u16) -> u32 {
+        self.push(Node::Grid(GridLayout {
+            children: children.to_vec(),
+            gap,
+            columns,
+        }))
+    }
+
+    fn push(&mut self, node: Node) -> u32 {
+        self.nodes.push(node);
+        (self.nodes.len() - 1) as u32
+    }
+
+    /// Wraps the arena into the contract type with `root` as the entry point.
+    pub fn finish(self, root: u32) -> Ui {
+        Ui {
+            root,
+            nodes: self.nodes,
+        }
+    }
+}
+
 /// The trait every plugin implements. Kept deliberately tiny: one pure function
 /// of the environment, so the host can call it on a throwaway instance.
 pub trait Plugin: Default {
-    fn fetch(&self) -> Vec<DisplayBlock>;
+    /// Returns the whole UI as **one tree**: every node is reachable from the
+    /// returned root, and containers may nest arbitrarily deep.
+    fn render(&self) -> Ui;
 }
 
 /// Re-exported so `export_plugin!` can name the guest trait without the plugin
@@ -79,7 +160,7 @@ pub mod __private {
     pub use crate::exports::terrazzo_works::plugin::plugin::Guest;
 }
 
-/// Exports a [`Plugin`] implementation as the component's `plugin.fetch`.
+/// Exports a [`Plugin`] implementation as the component's `plugin.render`.
 #[macro_export]
 macro_rules! export_plugin {
     ($ty:ty) => {
@@ -87,8 +168,8 @@ macro_rules! export_plugin {
             struct TerrazzoPanelPlugin;
 
             impl $crate::__private::Guest for TerrazzoPanelPlugin {
-                fn fetch() -> ::std::vec::Vec<$crate::DisplayBlock> {
-                    <$ty as ::core::default::Default>::default().fetch()
+                fn render() -> $crate::Ui {
+                    <$ty as ::core::default::Default>::default().render()
                 }
             }
 
