@@ -1,0 +1,15 @@
+[package]
+name = "panel-sdk"
+version = "0.1.0"
+edition = "2021"
+description = "Rust SDK for Terrazzo Panel plugins: generated bindings for terrazzo-works:plugin@1.0.0"
+license = "MIT"
+
+[dependencies]
+# Generates the component bindings from the vendored WIT at compile time; the
+# SDK never hand-writes DisplayBlock.
+wit-bindgen = "0.57"
+
+[package.metadata.panel]
+wit = "wit/panel-plugin.wit"
+world = "panel-plugin"
